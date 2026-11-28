@@ -203,3 +203,132 @@ promise_test(async t => {
   await promise_rejects_exactly(t, abortReason, abortPromise);
   assert_equals(cancelCalls, 1);
 }, 'writable.abort() should not call cancel() again when already called from readable.cancel()');
+
+promise_test(async t => {
+  let resolveCancel;
+  const ts = new TransformStream({
+    transform: t.unreached_func('transform should not be called'),
+    cancel() {
+      return new Promise(resolve => {
+        resolveCancel = resolve;
+      });
+    }
+  }, undefined, { highWaterMark: 1 });
+  const writer = ts.writable.getWriter();
+  await flushAsyncEvents(); // ensure stream is started
+  const cancelPromise = ts.readable.cancel(originalReason);
+  const writePromise = writer.write('a');
+  let writeSettled = false;
+  writePromise.then(() => { writeSettled = true; }, () => { writeSettled = true; });
+  await flushAsyncEvents();
+  assert_false(writeSettled, 'write() should not settle before transformer.cancel() settles');
+  resolveCancel();
+  await cancelPromise;
+  await promise_rejects_exactly(t, originalReason, writePromise, 'write() should reject with the cancel reason');
+  await promise_rejects_exactly(t, originalReason, writer.closed, 'writer.closed should reject with the cancel reason');
+}, 'write() while transformer.cancel() from readable.cancel() is pending should reject with the cancel reason');
+
+promise_test(async t => {
+  let rejectCancel;
+  const ts = new TransformStream({
+    transform: t.unreached_func('transform should not be called'),
+    cancel() {
+      return new Promise((resolve, reject) => {
+        rejectCancel = reject;
+      });
+    }
+  }, undefined, { highWaterMark: 1 });
+  const writer = ts.writable.getWriter();
+  await flushAsyncEvents(); // ensure stream is started
+  const cancelPromise = ts.readable.cancel(originalReason);
+  const writePromise = writer.write('a');
+  rejectCancel(thrownError);
+  await Promise.all([
+    promise_rejects_exactly(t, thrownError, cancelPromise, 'readable.cancel() should reject with thrownError'),
+    promise_rejects_exactly(t, thrownError, writePromise, 'write() should reject with thrownError'),
+    promise_rejects_exactly(t, thrownError, writer.closed, 'writer.closed should reject with thrownError')
+  ]);
+}, 'write() while transformer.cancel() from readable.cancel() is pending should reject if transformer.cancel() rejects');
+
+promise_test(async t => {
+  let controller;
+  let resolveCancel;
+  const ts = new TransformStream({
+    start(c) {
+      controller = c;
+    },
+    transform: t.unreached_func('transform should not be called'),
+    cancel() {
+      return new Promise(resolve => {
+        resolveCancel = resolve;
+      });
+    }
+  }, undefined, { highWaterMark: 1 });
+  const writer = ts.writable.getWriter();
+  await flushAsyncEvents(); // ensure stream is started
+  const cancelPromise = ts.readable.cancel(originalReason);
+  const writePromise = writer.write('a');
+  controller.error(thrownError);
+  resolveCancel();
+  await cancelPromise.catch(() => {});
+  await Promise.all([
+    promise_rejects_exactly(t, thrownError, writePromise, 'write() should reject with thrownError'),
+    promise_rejects_exactly(t, thrownError, writer.closed, 'writer.closed should reject with thrownError')
+  ]);
+}, 'write() while transformer.cancel() from readable.cancel() is pending should reject if controller.error() is called');
+
+promise_test(async t => {
+  let resolveTransform;
+  let resolveCancel;
+  const transformed = [];
+  const ts = new TransformStream({
+    transform(chunk) {
+      transformed.push(chunk);
+      return new Promise(resolve => {
+        resolveTransform = resolve;
+      });
+    },
+    cancel() {
+      return new Promise(resolve => {
+        resolveCancel = resolve;
+      });
+    }
+  }, undefined, { highWaterMark: 2 });
+  const writer = ts.writable.getWriter();
+  await flushAsyncEvents(); // ensure stream is started
+  const writePromise1 = writer.write('a');
+  const writePromise2 = writer.write('b');
+  await flushAsyncEvents();
+  assert_array_equals(transformed, ['a'], 'transform() should have been called for the first chunk only');
+  const cancelPromise = ts.readable.cancel(originalReason);
+  resolveTransform();
+  await writePromise1;
+  resolveCancel();
+  await cancelPromise;
+  await promise_rejects_exactly(t, originalReason, writePromise2, 'second write() should reject with the cancel reason');
+  assert_array_equals(transformed, ['a'], 'transform() should not be called for the second chunk');
+}, 'a queued write() should reject with the cancel reason if readable.cancel() is called while transform() is pending');
+
+promise_test(async t => {
+  let resolveCancel;
+  const ts = new TransformStream({
+    transform: t.unreached_func('transform should not be called'),
+    cancel() {
+      return new Promise(resolve => {
+        resolveCancel = resolve;
+      });
+    }
+  });
+  const writer = ts.writable.getWriter();
+  await flushAsyncEvents(); // ensure stream is started
+  const writePromise = writer.write('a'); // waits for backpressure to be relieved
+  await flushAsyncEvents();
+  const reader = ts.readable.getReader();
+  const readPromise = reader.read(); // relieves backpressure
+  const cancelPromise = reader.cancel(originalReason); // cancels before the write can proceed
+  resolveCancel();
+  await cancelPromise;
+  const result = await readPromise;
+  assert_true(result.done, 'read() should resolve with done');
+  await promise_rejects_exactly(t, originalReason, writePromise, 'write() should reject with the cancel reason');
+}, 'write() waiting for backpressure should reject with the cancel reason if read() and readable.cancel() are called synchronously');
