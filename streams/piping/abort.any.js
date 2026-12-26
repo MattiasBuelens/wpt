@@ -446,3 +446,34 @@ promise_test(async t => {
   await delay(0);
   assert_true(aborted, "pipeTo should be aborted now");
 }, "pipeTo on a teed readable byte stream should only be aborted when both branches are aborted");
+
+for (const preventAbort of [false, true]) {
+  promise_test(async t => {
+    const rs = recordingReadableStream({
+      start(controller) {
+        controller.enqueue('a');
+      }
+    });
+    let rejectWrite;
+    const ws = recordingWritableStream({
+      write() {
+        return new Promise((_, reject) => {
+          rejectWrite = reject;
+        });
+      }
+    });
+    const abortController = new AbortController();
+    const signal = abortController.signal;
+    const pipeToPromise = rs.pipeTo(ws, { signal, preventAbort });
+    pipeToPromise.catch(() => {}); // Prevent unhandled rejection.
+    await flushAsyncEvents();
+    assert_array_equals(ws.events, ['write', 'a'], 'chunk "a" should be in flight');
+    abortController.abort(error1);
+    await flushAsyncEvents();
+    assert_array_equals(rs.eventsWithoutPulls, [], 'cancel should not be called while the write is pending');
+    rejectWrite(error2);
+    await promise_rejects_exactly(t, error1, pipeToPromise, 'pipeTo should reject with the abort reason');
+    assert_array_equals(rs.eventsWithoutPulls, ['cancel', error1], 'cancel should be called with the abort reason');
+    assert_array_equals(ws.events, ['write', 'a'], 'underlying sink abort should not be called');
+  }, `abort should cancel the readable even if a pending write rejects; preventAbort = ${preventAbort}`);
+}

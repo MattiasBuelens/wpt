@@ -567,3 +567,28 @@ promise_test(t => {
   });
 
 }, 'Errors must be propagated forward: shutdown must not occur until the final write completes; becomes errored after first write; preventAbort = true');
+
+for (const preventAbort of [false, true]) {
+  promise_test(async t => {
+    const rs = recordingReadableStream();
+    let rejectWrite;
+    const ws = recordingWritableStream({
+      write() {
+        return new Promise((_, reject) => {
+          rejectWrite = reject;
+        });
+      }
+    });
+    const pipePromise = rs.pipeTo(ws, { preventAbort });
+    pipePromise.catch(() => {}); // Prevent unhandled rejection.
+    rs.controller.enqueue('a');
+    await flushAsyncEvents();
+    assert_array_equals(ws.events, ['write', 'a'], 'the chunk must be in flight');
+    rs.controller.error(error1);
+    await flushAsyncEvents();
+    rejectWrite(error2);
+    await promise_rejects_exactly(t, error1, pipePromise, 'pipeTo must reject with the source error');
+    assert_array_equals(ws.events, ['write', 'a'], 'underlying sink abort must not be called');
+  }, `Errors must be propagated forward: becomes errored while a write is pending, and the write rejects; ` +
+     `preventAbort = ${preventAbort}`);
+}
