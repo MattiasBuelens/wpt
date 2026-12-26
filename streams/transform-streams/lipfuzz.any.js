@@ -11,13 +11,14 @@ class LipFuzzTransformer {
   transform(chunk, controller) {
     chunk = this.partialChunk + chunk;
     this.partialChunk = '';
-    // lastIndex is the index of the first character after the last substitution.
+    // Track the end of the last match in the original chunk.
+    const inputLength = chunk.length;
     this.lastIndex = 0;
     chunk = chunk.replace(/\{\{([a-zA-Z0-9_-]+)\}\}/g, this.replaceTag.bind(this));
     // Regular expression for an incomplete template at the end of a string.
     const partialAtEndRegexp = /\{(\{([a-zA-Z0-9_-]+(\})?)?)?$/g;
     // Avoid looking at any characters that have already been substituted.
-    partialAtEndRegexp.lastIndex = this.lastIndex;
+    partialAtEndRegexp.lastIndex = this.lastIndex + chunk.length - inputLength;
     this.lastIndex = undefined;
     const match = partialAtEndRegexp.exec(chunk);
     if (match) {
@@ -38,7 +39,7 @@ class LipFuzzTransformer {
     if (replacement === undefined) {
       replacement = '';
     }
-    this.lastIndex = offset + replacement.length;
+    this.lastIndex = offset + match.length;
     return replacement;
   }
 }
@@ -47,7 +48,8 @@ const substitutions = {
   in1: 'out1',
   in2: 'out2',
   quine: '{{quine}}',
-  bogusPartial: '{{incompleteResult}'
+  bogusPartial: '{{incompleteResult}',
+  brace: '{'
 };
 
 const cases = [
@@ -130,6 +132,14 @@ const cases = [
   {
     input: ['{{bogusPartial}}}'],
     output: ['{{incompleteResult}}']
+  },
+  {
+    input: ['{{in1}}{{in1}}{{in1', '}}'],
+    output: ['out1out1', 'out1']
+  },
+  {
+    input: ['{{bogusPartial}}{{brace}}'],
+    output: ['{{incompleteResult}{']
   }
 ];
 
