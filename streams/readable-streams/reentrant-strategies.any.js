@@ -34,6 +34,26 @@ promise_test(() => {
       .then(array => assert_array_equals(array, ['b', 'a'], 'array should contain two chunks'));
 }, 'enqueue() inside size() should work');
 
+promise_test(async () => {
+  const readable = recordingReadableStream({}, {
+    size(chunk) {
+      if (chunk === 'inner') {
+        return 1;
+      }
+      return {
+        valueOf() {
+          readable.controller.enqueue('inner');
+          return 1;
+        }
+      };
+    }
+  });
+
+  readable.controller.enqueue('outer');
+  readable.controller.close();
+  assert_array_equals(await readableStreamToArray(readable), ['inner', 'outer']);
+}, 'A chunk enqueued during conversion of the strategy.size() return value should be read first');
+
 promise_test(() => {
   let controller;
   const rs = new ReadableStream({

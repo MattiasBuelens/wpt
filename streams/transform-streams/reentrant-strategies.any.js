@@ -38,6 +38,29 @@ promise_test(() => {
       .then(array => assert_array_equals(array, ['b', 'a'], 'array should contain two chunks'));
 }, 'enqueue() inside size() should work');
 
+promise_test(async () => {
+  const ts = recordingTransformStream({}, undefined, {
+    highWaterMark: 1,
+    size(chunk) {
+      if (chunk === 'inner') {
+        return 1;
+      }
+      return {
+        valueOf() {
+          ts.controller.enqueue('inner');
+          return 1;
+        }
+      };
+    }
+  });
+  const writer = ts.writable.getWriter();
+
+  await writer.write('outer');
+  assert_equals(ts.controller.desiredSize, -1, 'both chunks should count towards the queue size');
+  await writer.close();
+  assert_array_equals(await readableStreamToArray(ts.readable), ['inner', 'outer']);
+}, 'Enqueuing during conversion of the readableStrategy.size() return value should queue the inner chunk first');
+
 promise_test(() => {
   let controller;
   const ts = new TransformStream({

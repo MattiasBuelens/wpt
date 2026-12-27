@@ -59,6 +59,32 @@ promise_test(() => {
       });
 }, 'writer.write() promises should resolve in the standard order');
 
+promise_test(async () => {
+  let innerWrite;
+  const writable = recordingWritableStream({}, {
+    size(chunk) {
+      if (chunk === 'inner') {
+        return 1;
+      }
+      return {
+        valueOf() {
+          innerWrite = writer.write('inner').then(() => writable.events.push('fulfilled', 'inner'));
+          return 1;
+        }
+      };
+    }
+  });
+  const writer = writable.getWriter();
+
+  // Let the sink start so the inner write can be processed immediately.
+  await writer.ready;
+  const outerWrite = writer.write('outer').then(() => writable.events.push('fulfilled', 'outer'));
+  await Promise.all([innerWrite, outerWrite]);
+
+  assert_array_equals(writable.events, ['write', 'inner', 'write', 'outer',
+                                        'fulfilled', 'inner', 'fulfilled', 'outer']);
+}, 'A write during conversion of the strategy.size() return value should be processed and fulfilled first');
+
 promise_test(t => {
   let controller;
   const strategy = {
