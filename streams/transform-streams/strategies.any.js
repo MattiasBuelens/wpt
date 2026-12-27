@@ -148,3 +148,28 @@ promise_test(t => {
   });
 }, 'a bad readableStrategy size function should error the stream on enqueue even when transformer.transform() ' +
    'catches the exception');
+
+promise_test(async t => {
+  const error = new Error('size conversion failed');
+  const ts = new TransformStream({
+    transform(chunk, controller) {
+      assert_throws_exactly(error, () => controller.enqueue(chunk));
+    }
+  }, undefined, {
+    highWaterMark: 1,
+    size() {
+      return {
+        valueOf() {
+          throw error;
+        }
+      };
+    }
+  });
+  const writer = ts.writable.getWriter();
+  const reader = ts.readable.getReader();
+
+  // The transform catches the exception, so the current write still fulfills.
+  await writer.write('a');
+  await promise_rejects_exactly(t, error, writer.closed, 'the writable side should error');
+  await promise_rejects_exactly(t, error, reader.closed, 'the readable side should error');
+}, 'A caught exception converting the readableStrategy.size() return value should error both sides');

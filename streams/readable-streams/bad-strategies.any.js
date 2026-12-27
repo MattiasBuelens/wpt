@@ -1,4 +1,5 @@
 // META: global=window,worker
+// META: script=../resources/recording-streams.js
 'use strict';
 
 test(() => {
@@ -159,6 +160,60 @@ promise_test(() => {
   return Promise.all(promises);
 
 }, 'Readable stream: invalid strategy.size return value');
+
+for (const value of [1n, Symbol()]) {
+  promise_test(async t => {
+    const readable = recordingReadableStream({}, { size: () => value });
+    const reader = readable.getReader();
+
+    try {
+      readable.controller.enqueue('a');
+      assert_unreached('enqueue() should throw');
+    } catch (error) {
+      assert_equals(error.constructor, TypeError, 'enqueue() should throw a TypeError');
+      await promise_rejects_exactly(t, error, reader.closed, 'closed should reject with the same error');
+    }
+  }, `Readable stream: strategy.size() returning a ${typeof value} should make enqueue() throw a TypeError`);
+}
+
+promise_test(async t => {
+  const error = new Error('size conversion failed');
+  const readable = recordingReadableStream({}, {
+    size() {
+      return {
+        valueOf() {
+          throw error;
+        }
+      };
+    }
+  });
+  const reader = readable.getReader();
+
+  assert_throws_exactly(error, () => readable.controller.enqueue('a'), 'enqueue() should rethrow the error');
+  await promise_rejects_exactly(t, error, reader.closed, 'closed should reject with the thrown error');
+}, 'Readable stream: valueOf() throws while converting the strategy.size() return value');
+
+promise_test(async t => {
+  let conversions = 0;
+  const size = {
+    valueOf() {
+      ++conversions;
+      return -1;
+    }
+  };
+
+  const readable = recordingReadableStream({}, { size: () => size });
+  const reader = readable.getReader();
+
+  try {
+    readable.controller.enqueue('a');
+    assert_unreached('enqueue() should throw');
+  } catch (error) {
+    assert_equals(error.constructor, RangeError, 'enqueue() should throw a RangeError');
+    await promise_rejects_exactly(t, error, reader.closed, 'closed should reject with the same error');
+  }
+  assert_equals(conversions, 1, 'valueOf() should be called exactly once');
+}, 'Readable stream: strategy.size() return value converts to a negative number');
 
 promise_test(() => {
 

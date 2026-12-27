@@ -87,6 +87,56 @@ promise_test(() => {
   }));
 }, 'Writable stream: invalid strategy.size return value');
 
+for (const value of [1n, Symbol()]) {
+  promise_test(async t => {
+    const writable = new WritableStream({}, { size: () => value });
+    const writer = writable.getWriter();
+    await writer.ready;
+
+    const write = writer.write('a');
+    await promise_rejects_js(t, TypeError, write, 'write() should reject');
+    const error = await write.catch(e => e);
+    await promise_rejects_exactly(t, error, writer.closed, 'closed should reject with the same error');
+  }, `Writable stream: strategy.size() returning a ${typeof value} should reject write() with a TypeError`);
+}
+
+promise_test(async t => {
+  const writable = new WritableStream({}, {
+    size() {
+      return {
+        valueOf() {
+          throw error1;
+        }
+      };
+    }
+  });
+  const writer = writable.getWriter();
+  await writer.ready;
+
+  await promise_rejects_exactly(t, error1, writer.write('a'), 'write() should reject with the thrown error');
+  await promise_rejects_exactly(t, error1, writer.closed, 'closed should reject with the thrown error');
+}, 'Writable stream: valueOf() throws while converting the strategy.size() return value');
+
+promise_test(async t => {
+  let conversions = 0;
+  const size = {
+    valueOf() {
+      ++conversions;
+      return -1;
+    }
+  };
+
+  const writable = new WritableStream({}, { size: () => size });
+  const writer = writable.getWriter();
+  await writer.ready;
+
+  const write = writer.write('a');
+  await promise_rejects_js(t, RangeError, write, 'write() should reject');
+  const error = await write.catch(e => e);
+  await promise_rejects_exactly(t, error, writer.closed, 'closed should reject with the same error');
+  assert_equals(conversions, 1, 'valueOf() should be called exactly once');
+}, 'Writable stream: strategy.size() return value converts to a negative number');
+
 test(() => {
   assert_throws_js(TypeError, () => new WritableStream(undefined, {
     size: 'not a function',
